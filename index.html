@@ -78,6 +78,114 @@
         }
     </style>
 </head>
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js";
+  import {
+    getFirestore,
+    collection,
+    doc,
+    setDoc,
+    deleteDoc,
+    onSnapshot,
+    serverTimestamp
+  } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyArY3qHO7aGcYptjLwWgMSEjnsU07_Wixk",
+    authDomain: "bar-cocktail-efc18.firebaseapp.com",
+    projectId: "bar-cocktail-efc18",
+    storageBucket: "bar-cocktail-efc18.firebasestorage.app",
+    messagingSenderId: "949047302734",
+    appId: "1:949047302734:web:fa5011e54b57de49c4811f"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db = getFirestore(app);
+
+  const LOCAL_KEY = "bar_profiles_fallback_v1";
+  let profilesCache = JSON.parse(localStorage.getItem(LOCAL_KEY) || "{}");
+  let cloudReady = false;
+
+  function renderProfilesUI(statusText = "") {
+    const listEl = document.getElementById("profiles-list");
+    const statusEl = document.getElementById("cloud-status");
+    if (statusEl && statusText) statusEl.textContent = statusText;
+    if (!listEl) return;
+
+    const entries = Object.entries(profilesCache);
+    if (entries.length === 0) {
+      listEl.innerHTML = "<p>Aucun profil pour l’instant. Créez le vôtre.</p>";
+      return;
+    }
+
+    listEl.innerHTML = entries
+      .map(([id, data]) => {
+        const count = Array.isArray(data.cellar) ? data.cellar.length : 0;
+        const name = String(data.name || id);
+        return `<button type="button" data-profile-id="${id}">${name} (${count} ingrédient(s))</button>`;
+      })
+      .join("");
+  }
+
+  // Secours immédiat : débloque l'écran après 2,5 s même si le réseau est lent
+  const fallbackTimer = setTimeout(() => {
+    if (!cloudReady) {
+      renderProfilesUI("Mode local temporaire (connexion cloud lente).");
+    }
+  }, 2500);
+
+  // Écoute temps réel de la collection "profiles" dans Firestore
+  const profilesCol = collection(db, "profiles");
+  onSnapshot(
+    profilesCol,
+    (snapshot) => {
+      clearTimeout(fallbackTimer);
+      cloudReady = true;
+      const next = {};
+      snapshot.forEach((d) => {
+        next[d.id] = d.data();
+      });
+      profilesCache = next;
+      localStorage.setItem(LOCAL_KEY, JSON.stringify(profilesCache));
+      renderProfilesUI("Synchronisé avec Firestore.");
+    },
+    (err) => {
+      clearTimeout(fallbackTimer);
+      console.error("Firestore onSnapshot error:", err);
+      renderProfilesUI("Cloud indisponible (vérifiez les règles Firestore).");
+    }
+  );
+
+  // Helpers exposés à ton code existant
+  window.cloudCreateOrUpdateProfile = async function (profileId, name, cellar = [], customRecipes = []) {
+    const safeId = String(profileId || name)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]/g, "-");
+    if (!safeId) return;
+
+    const payload = {
+      name: String(name || safeId).trim(),
+      cellar: Array.isArray(cellar) ? cellar : [],
+      customRecipes: Array.isArray(customRecipes) ? customRecipes : [],
+      updatedAt: serverTimestamp()
+    };
+
+    profilesCache[safeId] = payload;
+    localStorage.setItem(LOCAL_KEY, JSON.stringify(profilesCache));
+    renderProfilesUI();
+
+    await setDoc(doc(db, "profiles", safeId), payload, { merge: true });
+  };
+
+  window.cloudDeleteProfile = async function (profileId) {
+    delete profilesCache[profileId];
+    localStorage.setItem(LOCAL_KEY, JSON.stringify(profilesCache));
+    renderProfilesUI();
+    await deleteDoc(doc(db, "profiles", profileId));
+  };
+</script>
 <body class="font-sans antialiased selection:bg-bar-gold/30 selection:text-bar-goldLight">
 
     <!-- Conteneur principal -->
